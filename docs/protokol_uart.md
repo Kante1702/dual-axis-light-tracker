@@ -59,6 +59,15 @@ Riadok, ktorý začína číslicou, je telemetria. Každý iný riadok začína 
 | `#ERR` | príkaz sa nevykonal | `#ERR RANGE KP` |
 | `#EV` | udalosť, napr. zmena režimu (posiela sa pred `#OK`) | `#EV MODE SEARCH` |
 
+Udalosti:
+
+| Udalosť | Kedy |
+|---|---|
+| `#EV START` | po štarte firmvéru |
+| `#EV MODE <režim>` | zmena režimu príkazom alebo tlačidlom |
+| `#EV PV OK` / `#EV PV ERR` | modul INA219 začal alebo prestal odpovedať |
+| `#EV RIG DONE e_mj=<n> t_ms=<n>` | koniec profilu prípravku: energia panelu za fázu `RIG_RUN` v mJ a jej trvanie |
+
 Chybová odpoveď má tvar `#ERR <kód> <príkaz>`, iba `TOO_LONG` je bez príkazu. Kódy:
 
 | Kód | Kedy |
@@ -95,10 +104,10 @@ V Pythone stačí stĺpec vydeliť mierkou.
 | 11 | `mode` | režim | kód | – | 0 TRACK, 1 AVOID, 2 SEARCH, 3 MANUAL, 4 CALIB |
 | 12 | `ctrl` | regulátor | kód | – | 0 STEP, 1 P, 2 PI |
 | 13 | `lamp` | uhol lampy | 0,1° | ×10 | 0 … 1800 |
-| 14 | `u_mv` | napätie panelu | mV | ×1000 | 0 … 26000 |
-| 15 | `i_ua` | prúd panelu | µA | ×1000 | 0 … 400000 |
+| 14 | `u_mv` | napätie panelu (zbernica + bočník) | mV | ×1000 | 0 … 26000 |
+| 15 | `i_ua` | prúd panelu po EMA filtri (α = 0,2) | µA | ×1000 | −400000 … 400000 |
 | 16 | `p_uw` | výkon panelu | µW | ×1000 | 0 … |
-| 17 | `e_mj` | energia od `PV RESET` | mJ | ×1000 | 0 … |
+| 17 | `e_mj` | energia od začiatku `RIG_RUN` alebo od `PV RESET` | mJ | ×1000 | 0 … |
 | 18 | `rig_phase` | fáza prípravku, `testrig_phase()` | kód | – | podľa `testrig.h` |
 | 19 | `overruns` | počet nestihnutých tickov od štartu | – | 1 | 0 … |
 
@@ -134,4 +143,4 @@ Riadok s najdlhšími možnými hodnotami má najviac 110 bajtov vrátane `\r\n`
 2. **Király:** dohodnuté 26. 11.: `ch[]` po kalibrácii nominálne 0 … 1 (zhora sa neorezáva), S nominálne 0 … 4, strata zdroja pri S < 0,3, opätovné nájdenie pri S > 0,5 (príkaz `SLOST`). Otvorené: záznam surových dát do RAM príkazom `RAW <n>`.
 3. **Maszay:** dohodnuté 19. 11.: príkazy `RIG JUMP`, `DB`, `SIGN`, stĺpce `rig_phase` a `overruns`, `CTRL_AXIS_PAN = 0`, `CTRL_AXIS_TILT = 1`. Dohodnuté 26. 11.: v `fsm_tick()` sa vždy volá `sensors_get(&s)`. Iba v TRACK/AVOID nasleduje `control_update(s.e_h, s.e_v, s.lost, s.seq, avoid, motion_get_sat(SERVO_PAN), motion_get_sat(SERVO_TILT), &d_pan, &d_tilt)` a `motion_set_target(motion_get_angle(SERVO_PAN) + d_pan, motion_get_angle(SERVO_TILT) + d_tilt)`. Vo všetkých režimoch potom `motion_update()`, `testrig_step()` a `servo_set_angle(SERVO_LAMP, testrig_angle())`; lampa ide priamo cez servo, nie cez motion. `control_reset()` pri každej zmene režimu. `motion_move()` a `control_feedback()` už neexistujú.
 4. **Marcinek:** názvy `motion_set_vmax()`, `motion_set_limits()` a funkcia na zadanie cieľovej polohy pre `GOTO`.
-5. **Meranie energie:** energia sa integruje iba keď `testrig_phase() == RIG_RUN`, výsledok sa pošle pri prechode do `RIG_DONE` (dohodnuté s Maszayom).
+5. **Meranie energie:** hotové (`ina219.c`). Energia sa integruje iba keď `testrig_phase() == RIG_RUN`, na začiatku `RIG_RUN` sa vynuluje a pri prechode do `RIG_DONE` sa pošle `#EV RIG DONE` (dohodnuté s Maszayom).

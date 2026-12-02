@@ -31,6 +31,7 @@
 #include "fsm.h"
 #include "control.h"
 #include "testrig.h"
+#include "ina219.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -110,6 +111,7 @@ int main(void)
   comm_init();
   control_init();
    testrig_init();
+   ina219_init();
   fsm_init();
   comm_send("#EV START\r\n");
 

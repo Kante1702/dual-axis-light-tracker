@@ -6,6 +6,9 @@
  * v hlavnej slucke spolu s comm_process(). Preto sa navzajom neprerusia
  * a stav rezimu netreba chranit.
  *
+ * Energia panelu sa integruje iba vo faze RIG_RUN pripravku a pri prechode
+ * do RIG_DONE sa posle udalost #EV RIG DONE s vysledkom (dohoda s Maszayom).
+ *
  * Snimace (Kiraly) a serva (Marcinek) sa doplnia do fsm_tick(),
  * ked budu ich funkcie v main (miesta oznacene TODO).
  */
@@ -13,6 +16,7 @@
 #include "comm.h"
 #include "control.h"
 #include "testrig.h"
+#include "ina219.h"
 
 /* ---------- pristup k hardveru ---------- */
 
@@ -63,8 +67,11 @@ static const char *const mode_names[MODE_COUNT] = {
 /* po starte stoji, servami hybe az prikaz alebo tlacidlo */
 static fsm_mode_t mode = MODE_MANUAL;
 
-static uint32_t tick_count;
-static uint8_t  btn_lockout;
+static uint32_t    tick_count;
+static uint8_t     btn_lockout;
+static rig_phase_t last_phase;
+static uint32_t    run_start_ms;
+static int8_t      last_pv_ok;     /* -1 = este nehlasene */
 
 /* nastavuju prerusenia */
 static volatile bool     tick_pending;
@@ -121,11 +128,45 @@ static void send_telemetry(void)
     t.lamp_deg  = testrig_angle();
     t.rig_phase = (uint8_t)testrig_phase();
     t.overruns  = overruns;
+
+    ina219_data_t pv;
+    ina219_get(&pv);
+    t.pv_v  = pv.u_v;
+    t.pv_ma = pv.i_ma;
+    t.pv_mw = pv.p_mw;
+    t.pv_j  = pv.e_j;
     /* TODO Kiraly: ldr[4], s, e_h, e_v zo sensors_get() */
     /* TODO Marcinek: pan_deg, tilt_deg z motion_get_angle() */
-    /* TODO ina219: pv_v, pv_ma, pv_mw, pv_j */
 
     comm_send_telemetry(&t);
+}
+
+/* energia iba pocas RIG_RUN: na zaciatku vynulovat, na konci poslat vysledok */
+static void update_energy(void)
+{
+    rig_phase_t phase = testrig_phase();
+
+    if (phase == RIG_RUN && last_phase != RIG_RUN) {
+        ina219_reset_energy();
+        run_start_ms = tick_count * TICK_MS;
+    }
+
+    ina219_update(TICK_MS / 1000.0f, phase == RIG_RUN);
+
+    ina219_data_t pv;
+    ina219_get(&pv);
+
+    if (phase == RIG_DONE && last_phase == RIG_RUN) {
+        float mj = pv.e_j * 1000.0f;
+        comm_sendf("#EV RIG DONE e_mj=%ld t_ms=%lu\r\n",
+                   (long)(mj + (mj >= 0.0f ? 0.5f : -0.5f)),
+                   (unsigned long)(tick_count * TICK_MS - run_start_ms));
+    }
+    if ((int8_t)pv.ok != last_pv_ok) {
+        comm_send(pv.ok ? "#EV PV OK\r\n" : "#EV PV ERR\r\n");
+        last_pv_ok = (int8_t)pv.ok;
+    }
+    last_phase = phase;
 }
 
 /* ---------- verejne funkcie ---------- */
@@ -138,6 +179,9 @@ void fsm_init(void)
     tick_pending = false;
     btn_pressed = false;
     overruns = 0;
+    last_phase = RIG_IDLE;
+    run_start_ms = 0;
+    last_pv_ok = -1;
     control_reset();
     hw_tick_start();
 }
@@ -204,6 +248,8 @@ void fsm_tick(void)
     /* TODO Marcinek: motion_update(); */
     testrig_step();
     /* TODO Marcinek: servo_set_angle(SERVO_LAMP, testrig_angle()); */
+
+    update_energy();
 
     update_led();
     send_telemetry();

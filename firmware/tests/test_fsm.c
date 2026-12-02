@@ -14,6 +14,7 @@
 #include "fsm.h"
 #include "control.h"
 #include "testrig.h"
+#include "ina219.h"
 
  /* ---------- nahrada hardveru ---------- */
 
@@ -83,8 +84,17 @@ ctrl_type_t control_get_type(void) { return CTRL_PI; }
 static int rig_steps;
 void testrig_step(void) { rig_steps++; }
 float testrig_angle(void) { return 95.0f; }
-rig_phase_t testrig_phase(void) { return RIG_RUN; }
+static rig_phase_t stub_phase = RIG_RUN;
+rig_phase_t testrig_phase(void) { return stub_phase; }
 
+/* ---------- nahrada ina219.c ---------- */
+
+static ina219_data_t stub_pv = { 5.12f, 142.35f, 728.832f, 1.534f, true };
+static int pv_resets;
+static int pv_integrated;
+bool ina219_reset_energy(void) { pv_resets++; return true; }
+void ina219_update(float dt, bool integrate) { (void)dt; if (integrate) pv_integrated++; }
+void ina219_get(ina219_data_t* out) { *out = stub_pv; }
 /* ---------- vyhodnotenie ---------- */
 
 static int passed, failed;
@@ -212,7 +222,7 @@ static void test_telemetry(void)
     check("riadok zacina casom", n == 1 && t_ms % 20u == 0u);
     const char* rest = strchr(line, ',');
     check_str("riadok telemetrie", rest ? rest : "",
-        ",0,0,0,0,0,0,0,0,0,1,2,950,0,0,0,0,3,1\r\n");
+        ",0,0,0,0,0,0,0,0,0,1,2,950,5120,142350,728832,1534,3,1\r\n");
 
     tick();
     unsigned t2;
@@ -220,6 +230,44 @@ static void test_telemetry(void)
     check("cas +20 ms", t2 == t_ms + 20u);
     cmd("LOG OFF\r");
 }
+
+static void test_energy(void)
+{
+    drain();
+    stub_phase = RIG_IDLE;
+    tick();
+    pv_resets = 0;
+    pv_integrated = 0;
+
+    stub_phase = RIG_GOTO_START;
+    ticks(3);
+    check("pred RUN sa neintegruje", pv_integrated == 0 && pv_resets == 0);
+
+    stub_phase = RIG_RUN;
+    tick();
+    check("zaciatok RUN vynuluje energiu", pv_resets == 1);
+    ticks(49);
+    check("integruje sa iba v RUN", pv_integrated == 50);
+    check_str("pocas RUN ziadna udalost", drain(), "");
+
+    stub_phase = RIG_DONE;
+    tick();
+    check_str("koniec RUN", drain(), "#EV RIG DONE e_mj=1534 t_ms=1000\r\n");
+    ticks(5);
+    check("po DONE sa neintegruje", pv_integrated == 50);
+    check_str("udalost iba raz", drain(), "");
+
+    stub_pv.ok = false;
+    tick();
+    check_str("modul vypadol", drain(), "#EV PV ERR\r\n");
+    tick();
+    check_str("ERR iba raz", drain(), "");
+    stub_pv.ok = true;
+    tick();
+    check_str("modul je spat", drain(), "#EV PV OK\r\n");
+    stub_phase = RIG_RUN;
+}
+
 
 int main(void)
 {
@@ -231,6 +279,7 @@ int main(void)
     test_button();
     test_led();
     test_telemetry();
+    test_energy();
 
     printf("\n%d testov preslo, %d zlyhalo\n", passed, failed);
     return failed == 0 ? 0 : 1;
