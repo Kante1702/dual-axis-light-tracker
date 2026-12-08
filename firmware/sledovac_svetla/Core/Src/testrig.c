@@ -2,7 +2,7 @@
 #include "comm_hooks.h"
 #include <math.h>
 
-#define RIG_GOTO_DPS      60.0f
+#define RIG_GOTO_DPS      20.0f
 #define RIG_SETTLE_S      2.0f
 #define RIG_JUMP_HOLD_S   5.0f
 #define RIG_RAMP_START    30.0f
