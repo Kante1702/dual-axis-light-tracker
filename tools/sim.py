@@ -92,7 +92,7 @@ class Motion:
 
 
 class TestRig:
-    GOTO_DPS = 60.0
+    GOTO_DPS = 20.0
     SETTLE_S = 2.0
 
     def __init__(self, prof):
