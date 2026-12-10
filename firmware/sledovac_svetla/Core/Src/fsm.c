@@ -17,6 +17,7 @@
 #include "control.h"
 #include "testrig.h"
 #include "ina219.h"
+#include "sensors.h"
 
 /* ---------- pristup k hardveru ---------- */
 
@@ -72,6 +73,7 @@ static uint8_t     btn_lockout;
 static rig_phase_t last_phase;
 static uint32_t    run_start_ms;
 static int8_t      last_pv_ok;     /* -1 = este nehlasene */
+static sensors_data_t sens;         /* snimace, nacitane raz za tick */
 
 /* nastavuju prerusenia */
 static volatile bool     tick_pending;
@@ -135,7 +137,10 @@ static void send_telemetry(void)
     t.pv_ma = pv.i_ma;
     t.pv_mw = pv.p_mw;
     t.pv_j  = pv.e_j;
-    /* TODO Kiraly: ldr[4], s, e_h, e_v zo sensors_get() */
+    for (int i = 0; i < 4; i++) t.ldr[i] = sens.ch[i];
+    t.s   = sens.S;
+    t.e_h = sens.e_h;
+    t.e_v = sens.e_v;
     /* TODO Marcinek: pan_deg, tilt_deg z motion_get_angle() */
 
     comm_send_telemetry(&t);
@@ -229,7 +234,7 @@ void fsm_tick(void)
 
     handle_button();
 
-    /* TODO Kiraly: sensors_get(&s); */
+    sensors_get(&sens);
 
     switch (mode) {
     case MODE_TRACK:
