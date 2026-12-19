@@ -15,6 +15,7 @@
 #include "control.h"
 #include "testrig.h"
 #include "ina219.h"
+#include "sensors.h"
 
  /* ---------- nahrada hardveru ---------- */
 
@@ -95,6 +96,15 @@ static int pv_integrated;
 bool ina219_reset_energy(void) { pv_resets++; return true; }
 void ina219_update(float dt, bool integrate) { (void)dt; if (integrate) pv_integrated++; }
 void ina219_get(ina219_data_t* out) { *out = stub_pv; }
+
+/* ---------- nahrada sensors.c ---------- */
+
+void sensors_get(sensors_data_t* out)
+{
+    sensors_data_t d = { .ch = { 0.25f, 0.5f, 0.125f, 1.0f }, .S = 1.875f,
+                         .e_h = 0.123f, .e_v = -0.5f, .seq = 1 };
+    *out = d;
+}
 /* ---------- vyhodnotenie ---------- */
 
 static int passed, failed;
@@ -222,7 +232,7 @@ static void test_telemetry(void)
     check("riadok zacina casom", n == 1 && t_ms % 20u == 0u);
     const char* rest = strchr(line, ',');
     check_str("riadok telemetrie", rest ? rest : "",
-        ",0,0,0,0,0,0,0,0,0,1,2,950,5120,142350,728832,1534,3,1\r\n");
+        ",250,500,125,1000,1875,123,-500,0,0,1,2,950,5120,142350,728832,1534,3,1\r\n");
 
     tick();
     unsigned t2;

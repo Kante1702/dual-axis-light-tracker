@@ -32,6 +32,9 @@
 #include "control.h"
 #include "testrig.h"
 #include "ina219.h"
+#include "calib.h"
+#include "filter.h"
+#include "sensors.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -109,6 +112,9 @@ int main(void)
   MX_TIM6_Init();
   /* USER CODE BEGIN 2 */
   comm_init();
+  calib_init();
+  filter_init();
+  sensors_init();
   control_init();
    testrig_init();
    ina219_init();
