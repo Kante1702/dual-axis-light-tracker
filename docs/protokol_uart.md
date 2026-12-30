@@ -47,6 +47,7 @@ Kým modul funkciu nemá, použije sa dočasná (weak) verzia z `comm_hooks.c` a
 | `LOG ON\|OFF` | zapne / vypne telemetriu | interné v `comm.c` | Kanta |
 | `PV RESET` | vynuluje energiu panelu | `ina219_reset_energy()` | Kanta |
 | `PING` | test spojenia | interné v `comm.c` | Kanta |
+| `RAW <n>` | záznam n surových vzoriek snímačov pri 1 kHz (n ms), 1 ≤ n ≤ 500 | `sensors_raw_capture(n)` | Király, Kanta |
 
 ## 3. Riadky zo STM32
 
@@ -58,6 +59,7 @@ Riadok, ktorý začína číslicou, je telemetria. Každý iný riadok začína 
 | `#OK` | príkaz sa vykonal | `#OK KP` |
 | `#ERR` | príkaz sa nevykonal | `#ERR RANGE KP` |
 | `#EV` | udalosť, napr. zmena režimu (posiela sa pred `#OK`) | `#EV MODE SEARCH` |
+| `#R` | jedna vzorka záznamu `RAW`: index a 4 hodnoty ADC (0 … 4095) | `#R 12,2010,1987,2044,1999` |
 
 Udalosti:
 
@@ -67,6 +69,7 @@ Udalosti:
 | `#EV MODE <režim>` | zmena režimu príkazom alebo tlačidlom |
 | `#EV PV OK` / `#EV PV ERR` | modul INA219 začal alebo prestal odpovedať |
 | `#EV RIG DONE e_mj=<n> t_ms=<n>` | koniec profilu prípravku: energia panelu za fázu `RIG_RUN` v mJ a jej trvanie |
+| `#EV RAW START <n>` / `#EV RAW DONE <n>` | začiatok a koniec odosielania záznamu `RAW` |
 
 Chybová odpoveď má tvar `#ERR <kód> <príkaz>`, iba `TOO_LONG` je bez príkazu. Kódy:
 
@@ -131,6 +134,14 @@ Riadok s najdlhšími možnými hodnotami má najviac 110 bajtov vrátane `\r\n`
 - jeden riadok trvá na linke ~9,5 ms. Keby sa posielal blokujúco, zabral by takmer polovicu 20 ms ticku. Preto sa vysiela cez TX buffer a prerušenie TXE,
 - pri 38400 Bd (~3800 B/s) by sa telemetria do linky **nezmestila**.
 
+### Záznam RAW
+
+Po `RAW <n>` príde hneď `#OK RAW`. Zber trvá n ms (od najbližšieho 20 ms bloku). Potom STM32 pošle `#EV RAW START n`, n riadkov `#R i,lh,ph,ld,pd` a `#EV RAW DONE n`. Riadky sú surové hodnoty ADC bez kalibrácie a filtra, v poradí ako stĺpce telemetrie.
+
+Riadky `#R` sa posielajú postupne a v TX buffri vždy nechajú aspoň 160 B voľných, takže telemetria pri `LOG ON` beží ďalej bez prerušenia. 500 vzoriek (~12 kB) trvá spolu s telemetriou asi 2 s. `tools/logger.py` ich uloží do samostatného súboru `*_raw.csv` a vypíše priemer a smerodajnú odchýlku každého kanála.
+
+Nový `RAW` počas zberu alebo odosielania začne záznam odznova.
+
 ## 5. Pravidlá zmien
 
 - Nové stĺpce sa pridávajú **iba na koniec**. Poradie ani mierky existujúcich stĺpcov sa nemenia.
@@ -140,7 +151,7 @@ Riadok s najdlhšími možnými hodnotami má najviac 110 bajtov vrátane `\r\n`
 ## 6. Otvorené body na dohodu
 
 1. **Kde beží `fsm_tick()`.** Návrh: TIM6 prerušenie iba nastaví príznak a `fsm_tick()` aj `comm_process()` bežia v hlavnej slučke. Potom príkazy z UART môžu meniť parametre regulátora bez ochrany proti súbehu. Ak to schválime, zmeníme vetu v README „regulácia beží v prerušení časovača“.
-2. **Király:** dohodnuté 26. 11.: `ch[]` po kalibrácii nominálne 0 … 1 (zhora sa neorezáva), S nominálne 0 … 4, strata zdroja pri S < 0,3, opätovné nájdenie pri S > 0,5 (príkaz `SLOST`). Otvorené: záznam surových dát do RAM príkazom `RAW <n>`.
+2. **Király:** dohodnuté 26. 11.: `ch[]` po kalibrácii nominálne 0 … 1 (zhora sa neorezáva), S nominálne 0 … 4, strata zdroja pri S < 0,3, opätovné nájdenie pri S > 0,5 (príkaz `SLOST`). Hotové 19. 12.: záznam surových dát príkazom `RAW <n>` (kapitola 4, Záznam RAW).
 3. **Maszay:** dohodnuté 19. 11.: príkazy `RIG JUMP`, `DB`, `SIGN`, stĺpce `rig_phase` a `overruns`, `CTRL_AXIS_PAN = 0`, `CTRL_AXIS_TILT = 1`. Dohodnuté 26. 11.: v `fsm_tick()` sa vždy volá `sensors_get(&s)`. Iba v TRACK/AVOID nasleduje `control_update(s.e_h, s.e_v, s.lost, s.seq, avoid, motion_get_sat(SERVO_PAN), motion_get_sat(SERVO_TILT), &d_pan, &d_tilt)` a `motion_set_target(motion_get_angle(SERVO_PAN) + d_pan, motion_get_angle(SERVO_TILT) + d_tilt)`. Vo všetkých režimoch potom `motion_update()`, `testrig_step()` a `servo_set_angle(SERVO_LAMP, testrig_angle())`; lampa ide priamo cez servo, nie cez motion. `control_reset()` pri každej zmene režimu. `motion_move()` a `control_feedback()` už neexistujú.
 4. **Marcinek:** názvy `motion_set_vmax()`, `motion_set_limits()` a funkcia na zadanie cieľovej polohy pre `GOTO`.
 5. **Meranie energie:** hotové (`ina219.c`). Energia sa integruje iba keď `testrig_phase() == RIG_RUN`, na začiatku `RIG_RUN` sa vynuluje a pri prechode do `RIG_DONE` sa pošle `#EV RIG DONE` (dohodnuté s Maszayom).

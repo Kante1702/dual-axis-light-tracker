@@ -33,7 +33,10 @@ bool motion_set_limits(uint8_t axis, float min_deg, float max_deg);
 
 /* sensors.c, filter.c */
 bool sensors_set_lost_thresholds(float lost, float found);   /* 0 <= lost < found <= 4 */
-bool filter_set_alpha(float a);                               /* 0 < a <= 1 */
+bool filter_set_alpha(float a);         /* 0 < a <= 1 */
+bool sensors_raw_capture(uint16_t n);    /* RAW, 1 <= n <= 500 */
+bool sensors_raw_ready(void);
+bool sensors_raw_get(uint16_t i, uint16_t out[4]);
 
 /* calib.c */
 bool calib_capture_dark(void);
