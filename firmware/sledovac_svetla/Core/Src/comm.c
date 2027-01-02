@@ -88,9 +88,17 @@ static bool rb_write(ringbuf_t *rb, const char *s, uint16_t len)
 
 /* ---------- stav modulu ---------- */
 
-static char     line[COMM_LINE_MAX + 1u];
+static char line[COMM_LINE_MAX + 1u];
 static uint16_t line_len;
-static bool     line_too_long;
+static bool line_too_long;
+
+
+/* odosielanie RAW, pozri raw_step() */
+typedef enum { RAW_OFF, RAW_WAIT, RAW_SEND } raw_phase_t;
+#define RAW_TX_RESERVE 160u     /* volne miesto v TX pre telemetriu a odpovede */
+static raw_phase_t raw_phase;
+static uint16_t raw_total;
+static uint16_t raw_next;
 
 static bool log_on;
 static bool hook_missing;
@@ -118,6 +126,7 @@ void comm_init(void)
     log_on = false;
     rx_dropped = 0;
     tx_dropped = 0;
+    raw_phase = RAW_OFF;
     hw_rx_irq_enable();
 }
 
@@ -417,24 +426,80 @@ static result_t cmd_ping(int argc, char **argv)
     return R_OK;
 }
 
+
+
+/* ---------- RAW: surove data snimacov ----------
+ * RAW <n> spusti zber v sensors.c. Ked je hotovy, comm_process() posle
+ * #EV RAW START n, n riadkov #R i,lh,ph,ld,pd a #EV RAW DONE n.
+ * Riadky idu postupne, aby v TX ostalo miesto pre telemetriu. */
+
+static result_t cmd_raw(int argc, char **argv)
+{
+    float v;
+    (void)argc;
+    if (!parse_float(argv[1], &v)){ return R_ARGS;}
+    if (v < 1.0f || v > 65535.0f) {return R_RANGE;}
+    uint16_t n = (uint16_t)v;
+    if ((float)n != v) return R_ARGS;               /* iba cele cislo */
+    if (!sensors_raw_capture(n)) return R_RANGE;
+    raw_total = n;
+    raw_next = 0;
+    raw_phase = RAW_WAIT;
+    return R_OK;
+}
+
+static void raw_step(void)
+{
+    if (raw_phase == RAW_WAIT) {
+        if (!sensors_raw_ready()) return;
+        if (!comm_sendf("#EV RAW START %u\r\n", (unsigned)raw_total)) return;
+        raw_phase = RAW_SEND;
+    }
+    if (raw_phase != RAW_SEND) return;
+
+    while (raw_next < raw_total && (uint16_t)(tx.size - rb_count(&tx)) >= RAW_TX_RESERVE) {
+        uint16_t v[4];
+        char buf[40];
+        char *p = buf;
+
+        if (!sensors_raw_get(raw_next, v)) {        /* zber sa medzitym zmenil */
+            raw_phase = RAW_OFF;
+            return;
+        }
+        *p++ = '#'; *p++ = 'R'; *p++ = ' ';
+        p = put_u32(p, raw_next);
+        for (int i = 0; i < 4; i++) {
+            *p++ = ','; p = put_u32(p, v[i]);
+        }
+        *p++ = '\r'; *p++ = '\n'; *p = '\0';
+        comm_send(buf);
+        raw_next++;
+    }
+    if (raw_next >= raw_total && comm_sendf("#EV RAW DONE %u\r\n", (unsigned)raw_total)) {
+        raw_phase = RAW_OFF;
+    }
+}
+
+
 static const command_t commands[] = {
     { "MODE", 2, cmd_mode },
     { "GOTO", 3, cmd_goto },
     { "CTRL", 2, cmd_ctrl },
-    { "KP",   2, cmd_kp   },
-    { "KI",   2, cmd_ki   },
+    { "KP", 2, cmd_kp },
+    { "KI", 2, cmd_ki },
     { "STEP", 2, cmd_step },
-    { "DB",   2, cmd_db   },
-    { "SIGN", 3, cmd_sign },
+    { "DB",  2, cmd_db},
+    { "SIGN", 3, cmd_sign},
     { "VMAX", 2, cmd_vmax },
-    { "LIM",  4, cmd_lim  },
-    { "CAL",  2, cmd_cal  },
-	{ "EMA",  2, cmd_ema  },
+    { "LIM", 4, cmd_lim },
+    { "CAL", 2, cmd_cal},
+	{ "EMA", 2, cmd_ema },
 	{ "SLOST", 3, cmd_slost },
-    { "RIG",  0, cmd_rig  },
-    { "LOG",  2, cmd_log  },
-    { "PV",   2, cmd_pv   },
+    { "RIG", 0, cmd_rig },
+    { "LOG",2, cmd_log },
+    { "PV", 2, cmd_pv },
     { "PING", 1, cmd_ping },
+	{ "RAW", 2, cmd_raw },
 };
 
 #define MAX_WORDS 6
@@ -507,11 +572,12 @@ void comm_process(void)
             }
             line_len = 0;
             line_too_long = false;
-        } else if (c == 0x08u || c == 0x7Fu) {     /* backspace */
+        } else if (c == 0x08u || c == 0x7Fu) {
             if (line_len > 0u && !line_too_long) line_len--;
         } else if (c >= 0x20u && c <= 0x7Eu) {
             if (line_len < COMM_LINE_MAX) line[line_len++] = (char)c;
-            else                          line_too_long = true;
+            else line_too_long = true;
         }
     }
+    raw_step();
 }

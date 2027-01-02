@@ -12,12 +12,14 @@ Pouzitie:
 Prikazy sa pisu priamo do konzoly (napr. LOG ON, KP 0.8).
 Koniec: quit alebo Ctrl+C.
 Kazde LOG ON (riadok #H) zacne novy CSV subor v priecinku tools/data.
+Prikaz RAW <n> ulozi surove data snimacov do samostatneho suboru *_raw.csv.
 """
 
 import argparse
 import datetime
 import math
 import pathlib
+import random
 import re
 import sys
 import threading
@@ -41,6 +43,9 @@ class Recorder:
         self.bad = 0
         self.no_header = 0
         self.last_status = time.monotonic()
+        self.raw_file = None
+        self.raw_path = None
+        self.raw = []               # vzorky RAW [lh, ph, ld, pd]
 
     def handle(self, line):
         line = line.strip()
@@ -48,6 +53,12 @@ class Recorder:
             return
         if line.startswith("#H "):
             self._start(line[3:].strip())
+        elif line.startswith("#R "):
+            self._raw_row(line[3:].strip())
+        elif line.startswith("#EV RAW START"):
+            self._raw_start()
+        elif line.startswith("#EV RAW DONE"):
+            self._raw_close()
         elif line.startswith("#"):
             print(f"  {line}")
         elif line[0].isdigit():
@@ -92,7 +103,42 @@ class Recorder:
             print(f"  ... prichadza telemetria bez hlavicky ({self.no_header} riadkov), posli LOG ON")
             self.no_header = 0
 
+    def _raw_start(self):
+        self._raw_close()
+        self.out_dir.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+        fname = f"{stamp}_{self.name}_raw.csv" if self.name else f"{stamp}_raw.csv"
+        self.raw_path = self.out_dir / fname
+        self.raw_file = open(self.raw_path, "w", newline="", encoding="ascii")
+        self.raw_file.write("i,lh,ph,ld,pd\n")
+        self.raw = []
+        print(f"  RAW zaznam do {self.raw_path}")
+
+    def _raw_row(self, data):
+        parts = data.split(",")
+        if self.raw_file is None or len(parts) != 5 or not all(p.isdigit() for p in parts):
+            return
+        self.raw_file.write(data + "\n")
+        self.raw.append([int(p) for p in parts[1:]])
+
+    def _raw_close(self):
+        """Zatvori RAW subor a vypise priemer a smerodajnu odchylku kanalov v bodoch ADC."""
+        if self.raw_file is None:
+            return
+        self.raw_file.close()
+        self.raw_file = None
+        n = len(self.raw)
+        print(f"  RAW ulozene {n} vzoriek: {self.raw_path}")
+        if n < 2:
+            return
+        for k, name in enumerate(["lh", "ph", "ld", "pd"]):
+            vals = [r[k] for r in self.raw]
+            mean = sum(vals) / n
+            std = math.sqrt(sum((v - mean) ** 2 for v in vals) / (n - 1))
+            print(f"    {name}: priemer {mean:7.1f}, odchylka {std:5.2f} ({std / 4095:.5f} z rozsahu)")
+
     def close(self):
+        self._raw_close()
         if self.file is None:
             return
         self.file.close()
@@ -185,6 +231,14 @@ class FakeStm32:
         elif w == ["PV", "RESET"]:
             self.e_mj = 0.0
             self._send("#OK PV")
+        elif len(w) == 2 and w[0] == "RAW" and w[1].isdigit() and 1 <= int(w[1]) <= 500:
+            n = int(w[1])
+            self._send("#OK RAW")
+            self._send(f"#EV RAW START {n}")
+            for i in range(n):
+                v = [round(random.gauss(m, 3)) for m in (2000, 1900, 2100, 1950)]
+                self._send(f"#R {i}," + ",".join(str(x) for x in v))
+            self._send(f"#EV RAW DONE {n}")
         else:
             self._send(f"#ERR NOT_IMPL {w[0]}")
 
